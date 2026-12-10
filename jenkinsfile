@@ -27,6 +27,18 @@ pipeline {
                 rm -rf maven_project
                 git clone https://github.com/zpp-dev/maven_project.git
                 '''
+                script {
+                    def prevCommit = env.GIT_PREVIOUS_SUCCESSFUL_COMMIT ?: ''
+                    def currCommit = env.GIT_COMMIT ?: 'HEAD'
+                    def logCmd
+                    if (prevCommit) {
+                        logCmd = "cd maven_project && git cat-file -e ${prevCommit}^{commit} 2>/dev/null && git log ${prevCommit}..${currCommit} --date=format:'%Y-%m-%d %H:%M' --pretty=format:'%h | %an | %ad | %s' || git log -5 --date=format:'%Y-%m-%d %H:%M' --pretty=format:'%h | %an | %ad | %s'"
+                    } else {
+                        logCmd = "cd maven_project && git log -5 --date=format:'%Y-%m-%d %H:%M' --pretty=format:'%h | %an | %ad | %s'"
+                    }
+                    def result = sh(script: logCmd, returnStdout: true).trim()
+                    env.GIT_LOG = result ?: '（本次无新增提交）'
+                }
             }
         }
         stage('Maven Build') {
@@ -143,10 +155,14 @@ pipeline {
   Git提交: ${env.GIT_COMMIT?.take(8) ?: 'N/A'}
   构建耗时: ${currentBuild.durationString}
 
+本次新增提交
+${env.GIT_LOG ?: '（无提交记录）'}
+
 部署信息
   镜像地址: ${params.DOCKER_REGISTRY}/${params.HARBOR_PROJECT}/${params.DOCKER_IMAGE_NAME}:${params.DOCKER_IMAGE_TAG}
   目标服务器: ${params.REMOTE_HOST}:${params.APP_PORT}
   容器名称: ${params.DOCKER_IMAGE_NAME}
+  测试地址：http://${params.REMOTE_HOST}:${params.APP_PORT}
 
 构建地址
   ${env.BUILD_URL}
@@ -169,6 +185,9 @@ pipeline {
   Git分支: ${env.GIT_BRANCH ?: 'N/A'}
   Git提交: ${env.GIT_COMMIT?.take(8) ?: 'N/A'}
   构建耗时: ${currentBuild.durationString}
+
+本次新增提交
+${env.GIT_LOG ?: '（无提交记录）'}
   失败阶段: ${env.STAGE_NAME ?: '未知（见日志）'}
 
 部署信息
