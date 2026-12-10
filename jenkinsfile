@@ -110,17 +110,19 @@ pipeline {
                 script {
                     def imageRef = "${params.DOCKER_REGISTRY}/${params.HARBOR_PROJECT}/${params.DOCKER_IMAGE_NAME}:${params.DOCKER_IMAGE_TAG}"
 
-                    def remoteCmd = "set -e; " +
-                        "mkdir -p ${params.REMOTE_DEPLOY_DIR}; " +
-                        "echo '停止旧容器...'; " +
-                        "docker stop ${params.DOCKER_IMAGE_NAME} 2>/dev/null || true; " +
-                        "docker rm ${params.DOCKER_IMAGE_NAME} 2>/dev/null || true; " +
-                        "echo '拉取镜像 ${imageRef}...'; " +
-                        "docker pull ${imageRef}; " +
-                        "echo '启动新容器...'; " +
-                        "docker run -d --name ${params.DOCKER_IMAGE_NAME} -p ${params.APP_PORT}:8080 --restart unless-stopped ${imageRef}; " +
-                        "echo '容器状态:'; " +
-                        "docker ps --filter name=${params.DOCKER_IMAGE_NAME}"
+                    def remoteCmd = """
+                    set -e
+                    mkdir -p ${params.REMOTE_DEPLOY_DIR}
+                    echo '清理旧容器...'
+                    docker ps -aq --filter name=${params.DOCKER_IMAGE_NAME} | xargs -r docker rm -f 2>/dev/null || true
+                    docker ps -q --filter publish=${params.APP_PORT} | xargs -r docker rm -f 2>/dev/null || true
+                    echo '拉取镜像 ${imageRef}...'
+                    docker pull ${imageRef}
+                    echo '启动新容器...'
+                    docker run -d --name ${params.DOCKER_IMAGE_NAME} -p ${params.APP_PORT}:8080 --restart unless-stopped ${imageRef}
+                    echo '容器状态:'
+                    docker ps --filter name=${params.DOCKER_IMAGE_NAME}
+                    """
 
                     withCredentials([
                         sshUserPrivateKey(credentialsId: 'ssh-remote-server', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER'),
