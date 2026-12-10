@@ -1,0 +1,133 @@
+pipeline {
+    agent any
+    tools {
+        jdk 'JDK 21'
+        maven 'maven-3.10.2'
+    }
+    options { timeout(time: 30, unit: 'MINUTES') }
+
+    parameters {
+        string(name: 'DOCKER_REGISTRY', defaultValue: '43.165.138.190', description: 'Harbor 服务器地址（含端口，如 43.165.138.190:80，默认 80 端口可省略）')
+        string(name: 'HARBOR_PROJECT', defaultValue: 'jenkins', description: 'Harbor 项目名称（需提前在 Harbor 中创建）')
+        string(name: 'DOCKER_IMAGE_NAME', defaultValue: 'jenkins-demo', description: 'Docker 镜像名称')
+        string(name: 'DOCKER_IMAGE_TAG', defaultValue: 'latest', description: 'Docker 镜像标签')
+        string(name: 'REMOTE_HOST', defaultValue: '43.163.224.166', description: 'Docker 应用服务器 IP（从 Harbor 拉取镜像并启动容器）')
+        string(name: 'REMOTE_DEPLOY_DIR', defaultValue: '/opt/docker/jenkins-demo', description: '远程服务器部署目录')
+        string(name: 'APP_PORT', defaultValue: '8080', description: '容器对外映射端口')
+        booleanParam(name: 'BUILD_DOCKER_IMAGE', defaultValue: true, description: '是否构建 Docker 镜像')
+        booleanParam(name: 'PUSH_IMAGE', defaultValue: true, description: '是否推送镜像到仓库')
+        booleanParam(name: 'DEPLOY_TO_REMOTE', defaultValue: true, description: '是否部署到远程服务器')
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                echo 'Checking out code...'
+                sh '''
+                rm -rf maven_project
+                git clone https://github.com/zpp-dev/maven_project.git
+                '''
+            }
+        }
+        stage('Maven Build') {
+            steps {
+                echo "===== 开始 Maven 构建 ====="
+                sh 'cd maven_project && mvn -B clean package -DskipTests'
+            }
+        }
+        stage('Verify') {
+            steps {
+                sh 'cd maven_project && ls -la target/'
+                echo "构建完成：${env.BUILD_URL}"
+            }
+        }
+        stage('Docker Build') {
+            when {
+                expression { return params.BUILD_DOCKER_IMAGE }
+            }
+            steps {
+                echo "===== 构建 Docker 镜像 ${params.DOCKER_IMAGE_NAME}:${params.DOCKER_IMAGE_TAG} ====="
+                sh """
+                set -e
+                cd maven_project
+
+                JAR_FILE=\$(find target -maxdepth 1 -name '*.jar' ! -name 'original-*' | head -n 1)
+                if [ -z "\$JAR_FILE" ]; then
+                    echo "未找到可部署的 JAR 文件"
+                    exit 1
+                fi
+                cp "\$JAR_FILE" target/app.jar
+
+                printf '%s\\n' \\
+                  'FROM eclipse-temurin:21-jre-alpine' \\
+                  'WORKDIR /app' \\
+                  'COPY target/app.jar app.jar' \\
+                  'EXPOSE 8080' \\
+                  'ENTRYPOINT ["java", "-jar", "/app/app.jar"]' \\
+                  > Dockerfile
+
+                docker build -t ${params.DOCKER_IMAGE_NAME}:${params.DOCKER_IMAGE_TAG} .
+                echo "镜像构建完成"
+                """
+            }
+        }
+        stage('Docker Push') {
+            when {
+                expression { return params.BUILD_DOCKER_IMAGE && params.PUSH_IMAGE }
+            }
+            steps {
+                echo "===== 推送 Docker 镜像到 Harbor ====="
+                withCredentials([usernamePassword(credentialsId: 'docker-registry-cred', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh """
+                    set -e
+                    echo "\$DOCKER_PASS" | docker login ${params.DOCKER_REGISTRY} -u "\$DOCKER_USER" --password-stdin
+                    FULL_IMAGE="${params.DOCKER_REGISTRY}/${params.HARBOR_PROJECT}/${params.DOCKER_IMAGE_NAME}:${params.DOCKER_IMAGE_TAG}"
+                    docker tag ${params.DOCKER_IMAGE_NAME}:${params.DOCKER_IMAGE_TAG} "\$FULL_IMAGE"
+                    docker push "\$FULL_IMAGE"
+                    echo "镜像推送完成: \$FULL_IMAGE"
+                    """
+                }
+            }
+        }
+        stage('Deploy to Remote') {
+            when {
+                expression { return params.DEPLOY_TO_REMOTE }
+            }
+            steps {
+                echo "===== 远程部署到 ${params.REMOTE_HOST} ====="
+                script {
+                    def imageRef = "${params.DOCKER_REGISTRY}/${params.HARBOR_PROJECT}/${params.DOCKER_IMAGE_NAME}:${params.DOCKER_IMAGE_TAG}"
+
+                    def remoteCmd = "set -e; " +
+                        "mkdir -p ${params.REMOTE_DEPLOY_DIR}; " +
+                        "echo '停止旧容器...'; " +
+                        "docker stop ${params.DOCKER_IMAGE_NAME} 2>/dev/null || true; " +
+                        "docker rm ${params.DOCKER_IMAGE_NAME} 2>/dev/null || true; " +
+                        "echo '拉取镜像 ${imageRef}...'; " +
+                        "docker pull ${imageRef}; " +
+                        "echo '启动新容器...'; " +
+                        "docker run -d --name ${params.DOCKER_IMAGE_NAME} -p ${params.APP_PORT}:8080 --restart unless-stopped ${imageRef}; " +
+                        "echo '容器状态:'; " +
+                        "docker ps --filter name=${params.DOCKER_IMAGE_NAME}"
+
+                    withCredentials([
+                        sshUserPrivateKey(credentialsId: 'ssh-remote-server', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER'),
+                        usernamePassword(credentialsId: 'docker-registry-cred', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')
+                    ]) {
+                        sh """
+                        set -e
+                        echo "===== 远程服务器登录 Harbor ====="
+                        echo "\$DOCKER_PASS" | ssh -i \$SSH_KEY -o StrictHostKeyChecking=no \$SSH_USER@${params.REMOTE_HOST} "docker login ${params.DOCKER_REGISTRY} -u \$DOCKER_USER --password-stdin"
+                        echo "===== 执行远程部署 ====="
+                        ssh -i \$SSH_KEY -o StrictHostKeyChecking=no \$SSH_USER@${params.REMOTE_HOST} "${remoteCmd}"
+                        """
+                    }
+                }
+            }
+        }
+    }
+    post {
+        success { echo "✅ 构建、镜像推送和远程部署全部成功" }
+        failure { echo "❌ 流程失败" }
+    }
+}
