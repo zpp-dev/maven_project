@@ -9,7 +9,7 @@ pipeline {
     parameters {
         string(name: 'DOCKER_REGISTRY', defaultValue: '43.165.138.190', description: 'Harbor 服务器地址（含端口，如 43.165.138.190:80，默认 80 端口可省略）')
         string(name: 'HARBOR_PROJECT', defaultValue: 'jenkins', description: 'Harbor 项目名称（需提前在 Harbor 中创建）')
-        string(name: 'DOCKER_IMAGE_NAME', defaultValue: 'jenkins-demo', description: 'Docker 镜像名称')
+        string(name: 'DOCKER_IMAGE_NAME', defaultValue: 'jenkins-springboot-demo', description: 'Docker 镜像名称')
         string(name: 'DOCKER_IMAGE_TAG', defaultValue: 'latest', description: 'Docker 镜像标签')
         string(name: 'REMOTE_HOST', defaultValue: '43.163.224.166', description: 'Docker 应用服务器 IP（从 Harbor 拉取镜像并启动容器）')
         string(name: 'REMOTE_DEPLOY_DIR', defaultValue: '/opt/docker/jenkins-demo', description: '远程服务器部署目录')
