@@ -129,9 +129,11 @@ pipeline {
     post {
         success {
             echo "✅ 构建、镜像推送和远程部署全部成功"
-            mail to: '1432468608@qq.com',
-                 subject: "✅ 构建部署成功 - ${env.JOB_NAME} #${env.BUILD_NUMBER}",
-                 body: """【构建部署成功】
+            script {
+                catchError(buildResult: 'SUCCESS', stageResult: 'SUCCESS') {
+                    mail to: '1432468608@qq.com',
+                         subject: "✅ 构建部署成功 - ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                         body: """【构建部署成功】
 
 基本信息
   项目名称: ${env.JOB_NAME}
@@ -149,19 +151,16 @@ pipeline {
 构建地址
   ${env.BUILD_URL}
 """
+                }
+            }
         }
         failure {
             echo "❌ 流程失败"
             script {
-                def logTail = ''
-                try {
-                    logTail = currentBuild.rawBuild.getLog(200).takeLast(30).join('\n')
-                } catch (Exception e) {
-                    logTail = '（日志片段获取失败，可能是沙箱限制，请通过构建地址查看完整日志）'
-                }
-                mail to: '1432468608@qq.com',
-                     subject: "❌ 构建部署失败 - ${env.JOB_NAME} #${env.BUILD_NUMBER}",
-                     body: """【构建部署失败】
+                catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+                    mail to: '1432468608@qq.com',
+                         subject: "❌ 构建部署失败 - ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                         body: """【构建部署失败】
 
 基本信息
   项目名称: ${env.JOB_NAME}
@@ -176,12 +175,11 @@ pipeline {
   镜像地址: ${params.DOCKER_REGISTRY}/${params.HARBOR_PROJECT}/${params.DOCKER_IMAGE_NAME}:${params.DOCKER_IMAGE_TAG}
   目标服务器: ${params.REMOTE_HOST}:${params.APP_PORT}
 
-失败日志（最后30行）
-${logTail}
-
+失败详情请查看构建日志（Console Output）
 构建地址
   ${env.BUILD_URL}
 """
+                }
             }
         }
     }
